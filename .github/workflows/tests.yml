@@ -1,0 +1,44 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create dummy config.py for import purposes
+        # config.py holds a real secret and is gitignored, so it doesn't
+        # exist in CI. Scripts that just define functions (no top-level
+        # API calls) import fine without a real key -- this stub exists
+        # only so `import config` style usage doesn't crash at collection
+        # time. No live network calls are made in these tests.
+        run: echo 'NVD_API_KEY = "ci-placeholder-not-a-real-key"' > config.py
+
+      - name: Run unit tests
+        run: pytest tests/test_attack_paths.py tests/test_incident_matcher.py -v
+
+      - name: Run integration tests
+        run: pytest tests/test_pipeline_integration.py -v
+
+      - name: Run full suite with coverage
+        run: |
+          pip install pytest-cov
+          pytest tests/ --cov=. --cov-report=term-missing -v
