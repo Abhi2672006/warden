@@ -1,0 +1,8 @@
+# Copy this file to config.py and fill in your own NVD API key.
+# Get a free key at: https://nvd.nist.gov/developers/request-an-api-key
+#
+#   cp config.py.example config.py
+#
+# config.py is listed in .gitignore and will NOT be committed to git.
+
+NVD_API_KEY = "your-nvd-api-key-here"

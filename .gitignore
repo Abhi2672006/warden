@@ -1,0 +1,35 @@
+# Secrets — never commit your real API key
+config.py
+
+# Pipeline output / scan data (regenerated each run, target-specific)
+scan_findings.json
+scan_findings_enriched.json
+master_report.json
+final_report.json
+report.html
+practice.py
+*.log
+*.lof
+*.aux
+*.lot
+*.out
+*.pdf
+*.tex
+*.toc
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.egg-info/
+
+# OS / editor junk
+.DS_Store
+*.swp
+scan_output.xml
+nvd_raw_response.json
+cve_data.json
+kev_data.json
+result_file.json
+cve_cache/
+meta
