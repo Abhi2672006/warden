@@ -1,0 +1,10 @@
+{
+    "target": "testphp.vulnweb.com",
+    "scan_time": "Mon Dec 14 15:03:54 2026",
+    "hosts": [
+        {
+            "hostname": "testphp.vulnweb.com",
+            "ip": "44.228.249.3"
+        }
+    ]
+}

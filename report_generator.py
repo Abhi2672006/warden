@@ -1,97 +1,82 @@
 """
-report_generator.py  -  Stage 5: HTML Report Generator
-========================================================
-PURPOSE:
-  Read final_report.json (the complete pipeline output) and generate
-  a professional, colour-coded HTML report that can be opened in any
-  browser and shown to a client or panelist.
-
-HOW IT WORKS:
-  1. Load final_report.json
-  2. Sort findings by severity (CRITICAL with KEV first)
-  3. Build HTML string with:
-       - Executive summary card (totals at a glance)
-       - Findings table (every port, colour-coded)
-       - Detail cards (CVE list + incidents + fixes per port)
-       - Attack chains section (step-by-step paths)
-  4. Save as report.html
-
-FILES:
-  Input  : final_report.json
-  Output : report.html
-
-Run:    python report_generator.py
+report_generator.py  -  Stage 5: HTML Report Generator (+ HTML escaping)
 """
 
-import json
 import datetime
+import html
+import json
+import csv
+import io
 
-
-# ===============================================================
-# CONFIGURATION
-# ===============================================================
-
-INPUT_FILE  = "final_report.json"
+INPUT_FILE = "final_report.json"
 OUTPUT_FILE = "report.html"
 
-# Severity colours
 SEV_COLOR = {
-    "CRITICAL": "#e74c3c",   # red
-    "HIGH":     "#e67e22",   # orange
-    "MEDIUM":   "#f1c40f",   # yellow
-    "LOW":      "#2ecc71",   # green
-    "INFO":     "#95a5a6",   # grey
+    "CRITICAL": "#e74c3c",
+    "HIGH": "#e67e22",
+    "MEDIUM": "#f1c40f",
+    "LOW": "#2ecc71",
+    "INFO": "#95a5a6",
 }
 
 SEV_BG = {
     "CRITICAL": "#fdf0ef",
-    "HIGH":     "#fef5ec",
-    "MEDIUM":   "#fefdf0",
-    "LOW":      "#effdf4",
-    "INFO":     "#f4f4f4",
+    "HIGH": "#fef5ec",
+    "MEDIUM": "#fefdf0",
+    "LOW": "#effdf4",
+    "INFO": "#f4f4f4",
 }
 
 
-# ===============================================================
-# HELPERS
-# ===============================================================
+def esc(value):
+    return html.escape("" if value is None else str(value), quote=True)
+
 
 def sev_badge(sev):
+    safe_sev = esc(sev)
     color = SEV_COLOR.get(sev, "#999")
-    return (f'<span style="background:{color};color:white;padding:3px 10px;'
-            f'border-radius:12px;font-size:12px;font-weight:bold;">{sev}</span>')
+    return (
+        f'<span style="background:{color};color:white;padding:3px 10px;'
+        f'border-radius:12px;font-size:12px;font-weight:bold;">{safe_sev}</span>'
+    )
+
 
 def kev_badge():
-    return ('<span style="background:#8e44ad;color:white;padding:3px 8px;'
-            'border-radius:12px;font-size:11px;font-weight:bold;">'
-            'ACTIVELY EXPLOITED</span>')
+    return (
+        '<span style="background:#8e44ad;color:white;padding:3px 8px;'
+        'border-radius:12px;font-size:11px;font-weight:bold;">'
+        "ACTIVELY EXPLOITED</span>"
+    )
 
-def chain_badge():
-    return ('<span style="background:#2c3e50;color:white;padding:3px 8px;'
-            'border-radius:12px;font-size:11px;">ATTACK CHAIN</span>')
 
 def possible_badge():
-    return ('<span style="background:#f39c12;color:white;padding:3px 8px;'
-            'border-radius:12px;font-size:11px;font-weight:bold;" '
-            'title="Product name matched but the exact vulnerable version/CVE was not confirmed -- may not actually apply.">'
-            'POSSIBLE MATCH</span>')
+    return (
+        '<span style="background:#f39c12;color:white;padding:3px 8px;'
+        'border-radius:12px;font-size:11px;font-weight:bold;" '
+        'title="Product name matched but the exact vulnerable version/CVE was not confirmed -- may not actually apply.">'
+        "POSSIBLE MATCH</span>"
+    )
+
 
 def confirmed_badge():
-    return ('<span style="background:#27ae60;color:white;padding:3px 8px;'
-            'border-radius:12px;font-size:11px;font-weight:bold;">CONFIRMED</span>')
+    return (
+        '<span style="background:#27ae60;color:white;padding:3px 8px;'
+        'border-radius:12px;font-size:11px;font-weight:bold;">CONFIRMED</span>'
+    )
 
 
-# ===============================================================
-# EXECUTIVE SUMMARY SECTION
-# ===============================================================
-
-def build_summary(findings, chains, target, scan_time):
-    total   = len(findings)
-    crit    = sum(1 for f in findings if f.get("severity") == "CRITICAL")
-    high    = sum(1 for f in findings if f.get("severity") == "HIGH")
-    kev     = sum(f.get("known_exploited_count", 0) for f in findings)
-    inc     = sum(len(f.get("incidents", [])) for f in findings)
+def build_summary(findings, chains, target, scan_time, recon=None):
+    total = len(findings)
+    crit = sum(1 for f in findings if f.get("severity") == "CRITICAL")
+    high = sum(1 for f in findings if f.get("severity") == "HIGH")
+    kev = sum(f.get("known_exploited_count", 0) for f in findings)
+    inc = sum(len(f.get("incidents", [])) for f in findings)
     cve_tot = sum(len(f.get("cves", [])) for f in findings)
+    hosts_html = (
+        f'<span>&#127760; <b>Hosts Discovered:</b> {len(recon["hosts"])}</span>'
+        if recon and recon.get("hosts")
+        else ""
+    )
 
     return f"""
     <div class="summary-grid">
@@ -121,89 +106,53 @@ def build_summary(findings, chains, target, scan_time):
         </div>
     </div>
     <div class="meta-bar">
-        <span>&#127745; <b>Target:</b> {target}</span>
-        <span>&#128337; <b>Scan Time:</b> {scan_time}</span>
-        <span>&#128196; <b>Report Generated:</b> {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</span>
+        <span>&#127745; <b>Target:</b> {esc(target)}</span>
+        <span>&#128337; <b>Scan Time:</b> {esc(scan_time)}</span>
+        <span>&#128196; <b>Report Generated:</b> {esc(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))}</span>
         <span>&#128270; <b>Open Ports:</b> {total}</span>
+        {hosts_html}
     </div>
     """
 
 
-# ===============================================================
-# FINDINGS TABLE
-# ===============================================================
+def build_recon_section(recon):
+    if not recon or not recon.get("hosts"):
+        return ""
 
-def build_findings_table(findings):
+    hosts = recon["hosts"]
     rows = ""
-    priority = 1
-    sev_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-    sorted_f = sorted(
-        findings,
-        key=lambda f: (
-            sev_order.get(f.get("severity", "INFO"), 5),
-            -f.get("known_exploited_count", 0),
-            -max((float(c["cvss"]) for c in f.get("cves", [])
-                  if c["cvss"] != "N/A"), default=0)
+    for h in hosts:
+        hostname = h.get("hostname", "Unknown")
+        ip = h.get("ip", "Unknown")
+        is_root = hostname == recon.get("target")
+        tag = (
+            ' <span style="background:#2980b9;color:white;padding:2px 8px;'
+            'border-radius:10px;font-size:10px;font-weight:bold;">ROOT DOMAIN</span>'
+            if is_root
+            else ""
         )
-    )
-
-    for f in sorted_f:
-        sev  = f.get("severity", "INFO")
-        bg   = SEV_BG.get(sev, "#fff")
-        kev  = f.get("known_exploited_count", 0)
-        inc  = len(f.get("incidents", []))
-        cves = len(f.get("cves", []))
-        top_cvss = "N/A"
-        top_cve  = "None"
-        if f.get("cves"):
-            top  = f["cves"][0]
-            top_cve  = top["id"]
-            top_cvss = str(top["cvss"])
-
-        kev_html = kev_badge() if kev > 0 else ""
-        inc_html = f'<span style="color:#2980b9;font-size:12px;">&#128269; {inc} incident(s)</span>' if inc > 0 else ""
-
         rows += f"""
-        <tr style="background:{bg};" onclick="toggleDetail('d{f['port']}')" class="finding-row">
-            <td style="font-weight:bold;text-align:center;">{priority}</td>
-            <td><b>{f['port']}</b></td>
-            <td>{f['product']}</td>
-            <td style="font-family:monospace;font-size:12px;">{f['version']}</td>
-            <td>{sev_badge(sev)} {kev_html}</td>
-            <td style="text-align:center;">{cves}</td>
-            <td style="font-family:monospace;font-size:12px;">{top_cve}</td>
-            <td style="text-align:center;font-weight:bold;">{top_cvss}</td>
-            <td>{inc_html}</td>
-        </tr>
-        <tr id="d{f['port']}" class="detail-row" style="display:none;">
-            <td colspan="9">{build_detail_card(f)}</td>
-        </tr>
-        """
-        priority += 1
+        <tr>
+            <td style="font-family:monospace;">{esc(hostname)}{tag}</td>
+            <td style="font-family:monospace;">{esc(ip)}</td>
+        </tr>"""
 
     return f"""
-    <h2>&#128203; All Findings <span style="font-size:14px;color:#666;">(click any row to expand)</span></h2>
+    <h2>&#127760; Information Gathering &mdash; Subdomains Discovered</h2>
+    <p style="color:#555;margin-bottom:12px;">
+        Enumerated from <b>{esc(recon.get("target", "Unknown"))}</b> via certificate transparency logs (crt.sh)
+        and DNS brute-forcing. {len(hosts)} live host(s) resolved and scanned.
+    </p>
     <div class="table-wrap">
     <table class="findings-table">
-        <thead>
-            <tr>
-                <th>#</th><th>Port</th><th>Product</th><th>Version</th>
-                <th>Severity</th><th>CVEs</th><th>Top CVE</th>
-                <th>CVSS</th><th>Incidents</th>
-            </tr>
-        </thead>
+        <thead><tr><th>Hostname</th><th>Resolved IP</th></tr></thead>
         <tbody>{rows}</tbody>
     </table>
     </div>
     """
 
 
-# ===============================================================
-# DETAIL CARD (expanded row)
-# ===============================================================
-
 def build_detail_card(f):
-    # CVE list
     cve_rows = ""
     for cve in f.get("cves", [])[:10]:
         kev_flag = kev_badge() if cve.get("known_exploited") else ""
@@ -218,56 +167,100 @@ def build_detail_card(f):
         except Exception:
             score_color = "#999"
 
-        desc = cve.get("description", "")[:120] + "..." if len(cve.get("description","")) > 120 else cve.get("description","")
+        desc = esc(cve.get("description", ""))
+        match_method = cve.get("match_method")
+        is_confirmed = match_method == "cpe"
+        if not is_confirmed:
+            title = esc(
+                "Only the product name matched in NVD -- this CVE's vulnerable "
+                "version range was not checked against the version actually found here. "
+                "It may not apply to this host at all."
+                if match_method == "keyword_unconfirmed"
+                else "This finding predates version-match tracking -- re-run enrichment to "
+                "check whether it was confirmed against the exact version or only guessed."
+            )
+            unconfirmed_flag = (
+                f'<span style="background:#f39c12;color:white;padding:2px 7px;'
+                f'border-radius:10px;font-size:10px;font-weight:bold;" '
+                f'title="{title}">UNCONFIRMED VERSION</span>'
+            )
+        else:
+            unconfirmed_flag = ""
+
         cve_rows += f"""
         <tr>
-            <td style="font-family:monospace;font-weight:bold;">{cve['id']}</td>
-            <td style="font-weight:bold;color:{score_color};">{cve['cvss']}</td>
+            <td style="font-family:monospace;font-weight:bold;">{esc(cve.get('id', ''))}</td>
+            <td style="font-weight:bold;color:{score_color};">{esc(cve.get('cvss', 'N/A'))}</td>
             <td>{kev_flag}</td>
-            <td style="font-size:12px;color:#555;">{desc}</td>
+            <td style="font-size:12px;color:#555;">{desc} {unconfirmed_flag}</td>
         </tr>"""
+
+    any_unconfirmed = any(c.get("match_method") != "cpe" for c in f.get("cves", []))
+    unconfirmed_banner = ""
+    if any_unconfirmed:
+        unconfirmed_banner = f"""
+        <p style="background:#fff8e6;border-left:4px solid #f39c12;padding:10px 14px;
+                  border-radius:4px;font-size:12px;color:#7a5c00;margin-bottom:10px;">
+            <b>&#9888; Note:</b> NVD's exact CPE/version lookup failed for
+            <b>{esc(f.get('product', 'this product'))} {esc(f.get('version', ''))}</b>, so some CVEs below
+            were found only by matching the product name in NVD's text search.
+            These CVEs' real affected-version ranges were never checked against
+            <b>{esc(f.get('version', 'the version found here'))}</b> -- several may be for much
+            older releases and not actually apply. Verify manually before treating them as confirmed.
+        </p>"""
 
     cve_section = ""
     if cve_rows:
         cve_section = f"""
-        <h4 style="color:#2c3e50;">&#128274; CVEs Found ({len(f.get('cves',[]))} total)</h4>
+        <h4 style="color:#2c3e50;">&#128274; CVEs Found ({len(f.get('cves', []))} total)</h4>
+        {unconfirmed_banner}
         <table class="inner-table">
             <thead><tr><th>CVE ID</th><th>CVSS</th><th>KEV</th><th>Description</th></tr></thead>
             <tbody>{cve_rows}</tbody>
         </table>"""
 
-    # Incident matches
     inc_section = ""
     for inc in f.get("incidents", []):
-        actors = ", ".join(inc.get("threat_actors", []))
+        actors = esc(", ".join(inc.get("threat_actors", [])))
         confidence = inc.get("confidence", "confirmed")
         conf_badge_html = possible_badge() if confidence == "possible" else confirmed_badge()
-        caveat = ('<p style="color:#b9770e;font-size:12px;"><b>Note:</b> this was matched by product '
-                  'name only -- the exact vulnerable version/CVE for this incident was not confirmed '
-                  'on this port, so this service may already be patched.</p>') if confidence == "possible" else ""
+        caveat = (
+            '<p style="color:#b9770e;font-size:12px;"><b>Note:</b> this was matched by product '
+            "name only -- the exact vulnerable version/CVE for this incident was not confirmed "
+            "on this port, so this service may already be patched.</p>"
+            if confidence == "possible"
+            else ""
+        )
+        msf_html = (
+            f'<p><b>Metasploit Module:</b> <code>{esc(inc["metasploit_module"])}</code></p>'
+            if inc.get("metasploit_module")
+            else ""
+        )
         inc_section += f"""
         <div class="incident-card">
-            <div class="incident-title">&#128683; {inc['name']} ({inc['year']}) {conf_badge_html}</div>
+            <div class="incident-title">&#128683; {esc(inc.get('name', ''))} ({esc(inc.get('year', ''))}) {conf_badge_html}</div>
             <div class="incident-body">
                 <p><b>Threat Actors:</b> {actors}</p>
-                <p><b>What Happened:</b> {inc.get('description','')[:300]}...</p>
-                <p><b>Impact:</b> {inc.get('impact','')}</p>
+                <p><b>What Happened:</b> {esc(inc.get('description', ''))}</p>
+                <p><b>Impact:</b> {esc(inc.get('impact', ''))}</p>
                 {caveat}
-                <p class="fix-box"><b>Fix:</b> {inc.get('remediation','')}</p>
-                {f'<p><b>Metasploit Module:</b> <code>{inc["metasploit_module"]}</code></p>' if inc.get("metasploit_module") else ""}
+                <p class="fix-box"><b>Fix:</b> {esc(inc.get('remediation', ''))}</p>
+                {msf_html}
             </div>
         </div>"""
 
     if not inc_section:
         inc_section = '<p style="color:#999;font-style:italic;">No real-world incident match for this port.</p>'
 
-    cpe_info = f'<span style="font-family:monospace;font-size:12px;color:#666;">{f.get("cpe","Unknown")}</span>'
+    cpe_info = f'<span style="font-family:monospace;font-size:12px;color:#666;">{esc(f.get("cpe", "Unknown"))}</span>'
+    host_label = f.get("hostname") or f.get("host")
+    host_line = f"<b>Host:</b> {esc(host_label)} &nbsp;|&nbsp; " if host_label else ""
 
     return f"""
     <div class="detail-card">
         <div style="display:flex;gap:40px;flex-wrap:wrap;margin-bottom:16px;">
-            <div><b>Port:</b> {f['port']} &nbsp;|&nbsp; <b>Product:</b> {f['product']}
-                 &nbsp;|&nbsp; <b>Version:</b> {f['version']}
+            <div>{host_line}<b>Port:</b> {esc(f.get('port', ''))} &nbsp;|&nbsp; <b>Product:</b> {esc(f.get('product', ''))}
+                 &nbsp;|&nbsp; <b>Version:</b> {esc(f.get('version', ''))}
                  &nbsp;|&nbsp; <b>CPE:</b> {cpe_info}</div>
         </div>
         {cve_section}
@@ -277,65 +270,151 @@ def build_detail_card(f):
     """
 
 
-# ===============================================================
-# ATTACK CHAINS SECTION
-# ===============================================================
+def build_findings_table(findings):
+    rows = ""
+    priority = 1
+    sev_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+
+    def top_cvss(finding):
+        values = []
+        for cve in finding.get("cves", []):
+            try:
+                values.append(float(cve.get("cvss", 0)))
+            except (TypeError, ValueError):
+                continue
+        return max(values, default=0.0)
+
+    sorted_f = sorted(
+        findings,
+        key=lambda f: (
+            sev_order.get(f.get("severity", "INFO"), 5),
+            -int(f.get("known_exploited_count", 0) or 0),
+            -top_cvss(f),
+        ),
+    )
+
+    for f in sorted_f:
+        sev = f.get("severity", "INFO")
+        bg = SEV_BG.get(sev, "#fff")
+        kev = f.get("known_exploited_count", 0)
+        inc = len(f.get("incidents", []))
+        cves = len(f.get("cves", []))
+        top_cvss = "N/A"
+        top_cve = "None"
+        if f.get("cves"):
+            top = f["cves"][0]
+            top_cve = str(top["id"])
+            top_cvss = str(top["cvss"])
+
+        kev_html = kev_badge() if kev > 0 else ""
+        inc_html = (
+            f'<span style="color:#2980b9;font-size:12px;">&#128269; {inc} incident(s)</span>'
+            if inc > 0
+            else ""
+        )
+
+        row_id = f"d{priority}"
+        host_label = f.get("hostname") or f.get("host") or "Unknown"
+
+        rows += f"""
+        <tr style="background:{bg};" onclick="toggleDetail('{row_id}')" class="finding-row">
+            <td style="font-weight:bold;text-align:center;">{priority}</td>
+            <td style="font-family:monospace;font-size:12px;">{esc(host_label)}</td>
+            <td><b>{esc(f.get('port', ''))}</b></td>
+            <td>{esc(f.get('product', ''))}</td>
+            <td style="font-family:monospace;font-size:12px;">{esc(f.get('version', ''))}</td>
+            <td>{sev_badge(sev)} {kev_html}</td>
+            <td style="text-align:center;">{cves}</td>
+            <td style="font-family:monospace;font-size:12px;">{esc(top_cve)}</td>
+            <td style="text-align:center;font-weight:bold;">{esc(top_cvss)}</td>
+            <td>{inc_html}</td>
+        </tr>
+        <tr id="{row_id}" class="detail-row" style="display:none;">
+            <td colspan="10">{build_detail_card(f)}</td>
+        </tr>
+        """
+        priority += 1
+
+    return f"""
+    <h2>&#128203; All Findings <span style="font-size:14px;color:#666;">(click any row to expand)</span></h2>
+    <div class="table-wrap">
+    <table class="findings-table">
+        <thead>
+            <tr>
+                <th>#</th><th>Host</th><th>Port</th><th>Product</th><th>Version</th>
+                <th>Severity</th><th>CVEs</th><th>Top CVE</th>
+                <th>CVSS</th><th>Incidents</th>
+            </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+    </table>
+    </div>
+    """
+
 
 def build_chains_section(chains):
     if not chains:
         return "<p>No attack chains detected.</p>"
 
-    html = "<h2>&#9875; Attack Chains Detected</h2>"
-    html += f"<p style='color:#555;'>The following multi-step attack paths are possible because <b>multiple vulnerable services are running on the same machine</b>.</p>"
+    html_out = "<h2>&#9875; Attack Chains Detected</h2>"
+    html_out += (
+        "<p style='color:#555;'>The following multi-step attack paths are possible because "
+        "<b>multiple vulnerable services are running on the same machine</b>.</p>"
+    )
 
     for chain in chains:
-        sev   = chain.get("severity", "HIGH")
+        sev = chain.get("severity", "HIGH")
         color = SEV_COLOR.get(sev, "#999")
         steps_html = "".join(
-            f'<div class="step"><span class="step-num">{i+1}</span> {step}</div>'
+            f'<div class="step"><span class="step-num">{i + 1}</span> {esc(step)}</div>'
             for i, step in enumerate(chain.get("steps", []))
         )
-        prods = [p for p, _ in chain.get("confirmed_products", [])]
-
+        prods = [esc(p) for p, _ in chain.get("confirmed_products", [])]
         confidence = chain.get("confidence", "CONFIRMED")
-        conf_html = possible_badge() if "UNCONFIRMED" in confidence or "possible" in confidence.lower() else confirmed_badge()
-        html += f"""
+        conf_html = (
+            possible_badge()
+            if "UNCONFIRMED" in confidence or "possible" in confidence.lower()
+            else confirmed_badge()
+        )
+        host_note = (
+            f" on <b>{esc(chain['target_host'])}</b>" if chain.get("target_host") else ""
+        )
+
+        html_out += f"""
         <div class="chain-card" style="border-left:5px solid {color};">
             <div class="chain-header">
-                <span class="chain-id">{chain['chain_id']}</span>
-                <span class="chain-name">{chain['name']}</span>
+                <span class="chain-id">{esc(chain.get('chain_id', ''))}</span>
+                <span class="chain-name">{esc(chain.get('name', ''))}</span>
                 {sev_badge(sev)}
                 {conf_html}
             </div>
             <div class="chain-services">
-                <b>Requires:</b> {" + ".join(prods)}
+                <b>Requires{host_note}:</b> {" + ".join(prods)}
             </div>
             <div class="chain-steps">{steps_html}</div>
             <div class="chain-impact">
-                <b>&#128683; Impact:</b> {chain.get('impact','')}
+                <b>&#128683; Impact:</b> {esc(chain.get('impact', ''))}
             </div>
             <div class="fix-box">
-                <b>&#9989; Fix:</b> {chain.get('remediation','')}
+                <b>&#9989; Fix:</b> {esc(chain.get('remediation', ''))}
             </div>
             <div style="margin-top:8px;font-size:12px;font-family:monospace;color:#666;">
-                Metasploit: <code>{chain.get('metasploit_demo','N/A')}</code>
+                Metasploit: <code>{esc(chain.get('metasploit_demo', 'N/A'))}</code>
             </div>
         </div>"""
 
-    return html
+    return html_out
 
 
-# ===============================================================
-# FULL HTML PAGE
-# ===============================================================
-
-def build_html(summary_html, table_html, chains_html, target):
+def build_html(summary_html, recon_html, table_html, chains_html, target):
+    safe_target = esc(target)
+    gen_time = esc(datetime.datetime.now().strftime("%d %B %Y, %H:%M"))
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VAPT Report - {target}</title>
+    <title>VAPT Report - {safe_target}</title>
     <style>
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
         body {{
@@ -356,8 +435,6 @@ def build_html(summary_html, table_html, chains_html, target):
                     margin-bottom: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.07); }}
         .section h2 {{ font-size: 18px; margin-bottom: 16px; color: #1a1a2e;
                        padding-bottom: 8px; border-bottom: 2px solid #f0f2f5; }}
-
-        /* Summary cards */
         .summary-grid {{ display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }}
         .summary-card {{
             flex: 1; min-width: 140px; background: #fff; border-radius: 8px;
@@ -371,8 +448,6 @@ def build_html(summary_html, table_html, chains_html, target):
             background: #f8f9fa; padding: 12px 16px;
             border-radius: 8px; font-size: 13px; color: #555;
         }}
-
-        /* Findings table */
         .table-wrap {{ overflow-x: auto; }}
         .findings-table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
         .findings-table thead th {{
@@ -382,8 +457,6 @@ def build_html(summary_html, table_html, chains_html, target):
         .findings-table tbody td {{ padding: 10px 12px; border-bottom: 1px solid #eee; }}
         .finding-row {{ cursor: pointer; transition: background 0.15s; }}
         .finding-row:hover {{ filter: brightness(0.97); }}
-
-        /* Detail card */
         .detail-card {{
             background: #fafbfc; border: 1px solid #e0e0e0;
             border-radius: 8px; padding: 20px; margin: 8px 0;
@@ -391,8 +464,6 @@ def build_html(summary_html, table_html, chains_html, target):
         .inner-table {{ width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
         .inner-table th {{ background: #ecf0f1; padding: 7px 10px; text-align: left; }}
         .inner-table td {{ padding: 7px 10px; border-bottom: 1px solid #eee; }}
-
-        /* Incident card */
         .incident-card {{
             border: 1px solid #d5b4f0; border-radius: 8px;
             margin: 10px 0; overflow: hidden;
@@ -403,15 +474,11 @@ def build_html(summary_html, table_html, chains_html, target):
         }}
         .incident-body {{ padding: 14px 16px; }}
         .incident-body p {{ margin-bottom: 8px; line-height: 1.5; }}
-
-        /* Fix box */
         .fix-box {{
             background: #e8f8f0; border-left: 4px solid #27ae60;
             padding: 10px 14px; border-radius: 4px;
             margin-top: 10px; font-size: 13px;
         }}
-
-        /* Attack chains */
         .chain-card {{
             background: #fff; border-radius: 8px; padding: 20px;
             margin-bottom: 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.07);
@@ -437,8 +504,6 @@ def build_html(summary_html, table_html, chains_html, target):
             padding: 10px 14px; border-radius: 4px; margin-top: 10px;
             font-size: 13px;
         }}
-
-        /* Footer */
         .footer {{
             text-align: center; padding: 20px; color: #999; font-size: 12px;
         }}
@@ -456,8 +521,8 @@ def build_html(summary_html, table_html, chains_html, target):
     <h1>&#128270; VAPT Threat Intelligence Report</h1>
     <div class="subtitle">
         Automated Vulnerability Assessment with Real-World Threat Intelligence &nbsp;|&nbsp;
-        Target: {target} &nbsp;|&nbsp;
-        Generated: {datetime.datetime.now().strftime("%d %B %Y, %H:%M")}
+        Target: {safe_target} &nbsp;|&nbsp;
+        Generated: {gen_time}
     </div>
 </div>
 
@@ -467,6 +532,8 @@ def build_html(summary_html, table_html, chains_html, target):
         <h2>&#128200; Executive Summary</h2>
         {summary_html}
     </div>
+
+    {f'<div class="section">{recon_html}</div>' if recon_html else ""}
 
     <div class="section">
         {table_html}
@@ -488,62 +555,65 @@ def build_html(summary_html, table_html, chains_html, target):
 </html>"""
 
 
-# ===============================================================
-# MAIN
-# ===============================================================
+def build_csv_report(findings, chains=None, target="Unknown"):
+    """Create CSV text containing prioritized findings and remediation context."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Target", "Host", "Port", "Product", "Version", "Severity",
+        "KEV Count", "CVEs", "Top CVE", "Top CVSS", "Incident Matches", "CPE"
+    ])
+
+    for finding in findings:
+        cves = finding.get("cves", [])
+        top_cve = cves[0] if cves else {}
+        writer.writerow([
+            target,
+            finding.get("hostname") or finding.get("host") or "",
+            finding.get("port", ""),
+            finding.get("product", ""),
+            finding.get("version", ""),
+            finding.get("severity", "INFO"),
+            finding.get("known_exploited_count", 0),
+            len(cves),
+            top_cve.get("id", ""),
+            top_cve.get("cvss", "N/A"),
+            len(finding.get("incidents", [])),
+            finding.get("cpe", ""),
+        ])
+
+    return output.getvalue()
+
 
 def main():
     print("=" * 58)
     print("  VAPT Tool -- Stage 5: HTML Report Generator")
     print("=" * 58)
 
-    # Load final report
-    print(f"\n[Report] Reading {INPUT_FILE}...")
     with open(INPUT_FILE, "r") as f:
         data = json.load(f)
 
     findings = data["findings"]
-    chains   = data.get("attack_chains", [])
-    target   = data.get("target", "Unknown")
+    chains = data.get("attack_chains", [])
+    recon = data.get("recon")
+    target = data.get("target", "Unknown")
     scan_time = data.get("scan_time", "Unknown")
 
-    print(f"[Report] Loaded {len(findings)} findings, {len(chains)} attack chains")
-
-    # Build each section
-    print("[Report] Building executive summary...")
-    summary_html = build_summary(findings, chains, target, scan_time)
-
-    print("[Report] Building findings table...")
+    summary_html = build_summary(findings, chains, target, scan_time, recon)
+    recon_html = build_recon_section(recon)
     table_html = build_findings_table(findings)
-
-    print("[Report] Building attack chains section...")
     chains_html = build_chains_section(chains)
+    html_doc = build_html(summary_html, recon_html, table_html, chains_html, target)
 
-    # Assemble full HTML
-    print("[Report] Assembling HTML page...")
-    html = build_html(summary_html, table_html, chains_html, target)
-
-    # Save
     with open(OUTPUT_FILE, "w") as f:
-        f.write(html)
+        f.write(html_doc)
 
-    print(f"\n[Report] Saved: {OUTPUT_FILE}")
-    print(f"[Report] Open in browser: firefox {OUTPUT_FILE}")
+    print(f"[Report] Saved: {OUTPUT_FILE}")
 
-    # Print stats
-    crit = sum(1 for f in findings if f.get("severity") == "CRITICAL")
-    kev  = sum(f.get("known_exploited_count", 0) for f in findings)
-    inc  = sum(len(f.get("incidents", [])) for f in findings)
-    print("\n" + "=" * 58)
-    print("  REPORT SUMMARY")
-    print("=" * 58)
-    print(f"  Total ports    : {len(findings)}")
-    print(f"  Critical       : {crit}")
-    print(f"  KEV (active)   : {kev}")
-    print(f"  Incidents      : {inc}")
-    print(f"  Attack chains  : {len(chains)}")
-    print(f"  Saved to       : {OUTPUT_FILE}")
-    print("=" * 58)
+    with open("findings.csv", "w", newline="", encoding="utf-8") as f:
+        f.write(build_csv_report(findings, chains, target))
+
+    print("[Report] Saved: findings.csv")
 
 
 if __name__ == "__main__":

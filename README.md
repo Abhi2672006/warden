@@ -69,6 +69,18 @@ Open the result:
 firefox report.html
 ```
 
+## Pipeline runner improvements
+
+- `run_all.py` creates `config.py` automatically from `config.py.example` on first run.
+- Every stage is timed and stale stage output is removed before execution.
+- `--no-open` prevents the browser from launching after the report is generated.
+- The runner stops at the first failed stage and reports the missing script, dependency, or input.
+
+```bash
+python run_all.py 192.168.56.101 --no-open
+python run_all.py --start-at report
+```
+
 ## Manually validated findings (Metasploitable2)
 
 | Finding | Tool's confidence | Manually confirmed |

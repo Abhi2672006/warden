@@ -21,6 +21,15 @@
 
 **Full mapping of every requirement to its test: see `TRACEABILITY.md`.**
 
+## Latest completion updates
+
+- Added a missing `build_lookup()` attack-path utility and host-aware lookup support.
+- Fixed CVSS metric parsing in the NVD enricher and defensive handling for malformed API data.
+- Scanner now saves valid empty findings and handles list-based CPE values from `python-nmap`.
+- Report ranking safely handles missing or malformed CVSS values.
+- `run_all.py` now bootstraps `config.py`, reports per-stage timing, and supports `--no-open`.
+- Validation: **72 automated tests pass**.
+
 ---
 
 ## Ease of use

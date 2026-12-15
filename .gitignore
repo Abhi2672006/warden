@@ -16,6 +16,7 @@ practice.py
 *.pdf
 *.tex
 *.toc
+
 # Python
 __pycache__/
 *.pyc
@@ -33,3 +34,4 @@ kev_data.json
 result_file.json
 cve_cache/
 meta
+tests/

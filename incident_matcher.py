@@ -1,6 +1,6 @@
 """
-incident_matcher.py  —  Day 6 + 7
-===================================
+incident_matcher.py  —  Stage 3: Incident Correlation
+=====================================================
 PURPOSE:
   Takes the enriched findings (CVEs per port) and asks:
   "Has any of these CVEs been used in a famous real-world attack?"
@@ -229,7 +229,7 @@ def match_all_findings(enriched_data, incidents):
 
 def main():
     print("=" * 58)
-    print("  VAPT Tool — Incident Matcher (Day 6 + 7)")
+    print("  VAPT Tool — Stage 3: Incident Correlation")
     print("=" * 58)
 
     # Step 1: Load data
@@ -290,7 +290,7 @@ def main():
         print("  None found")
 
     print(f"\nSaved: master_report.json")
-    print("Day 6 + 7 complete!")
+    print("Stage 3 complete.")
 
 
 if __name__ == "__main__":

@@ -35,6 +35,7 @@ Run:    python scanner.py
 
 import nmap
 import json
+import os
 import sys
 
 
@@ -53,6 +54,11 @@ SCAN_ARGS = "-sV -T4 --open"
 
 # Output file -- this is what enricher.py reads next
 OUTPUT_FILE = "scan_findings.json"
+
+# Input file written by recon.py -- used when no target is given on
+# the command line, so the scanner can scan every host that recon
+# discovered (e.g. all the subdomains of gndec.ac.in)
+RECON_FILE = "recon_findings.json"
 
 
 # ===============================================================
@@ -94,11 +100,11 @@ def parse_port(port_number, port_info):
     # Example: "cpe:/a:vsftpd:vsftpd:2.3.4"
     # Nmap sometimes gives multiple CPEs concatenated -- we take the first one
     cpe_raw = port_info.get("cpe", "")
+    if isinstance(cpe_raw, (list, tuple)):
+        cpe_raw = cpe_raw[0] if cpe_raw else ""
     if cpe_raw:
-        # Nmap may give "cpe:/a:vsftpd:vsftpd:2.3.4cpe:/o:linux:linux_kernel"
-        # (two CPEs joined without separator -- Nmap quirk)
-        # Split at "cpe:/" and take the first valid one
-        parts = [p for p in cpe_raw.split("cpe:/") if p]
+        cpe_text = str(cpe_raw)
+        parts = [p for p in cpe_text.split("cpe:/") if p]
         cpe = "cpe:/" + parts[0].strip() if parts else "Unknown"
     else:
         cpe = "Unknown"
@@ -116,9 +122,14 @@ def parse_port(port_number, port_info):
 # MAIN SCANNER
 # ===============================================================
 
-def scan_target(target):
+def scan_target(target, hostname=None):
     """
-    Run Nmap on the target and return parsed findings.
+    Run Nmap on one target IP and return parsed findings.
+
+    hostname: optional human-readable name this IP was discovered as
+              (e.g. "mail.gndec.ac.in"), stamped onto every finding
+              so the report can show which host each port belongs to.
+              Falls back to the IP itself when no hostname is known.
 
     Steps:
     1. Create PortScanner object
@@ -129,8 +140,9 @@ def scan_target(target):
     6. Return list of findings + scan timestamp
     """
     nm = nmap.PortScanner()
+    label = hostname or target
 
-    print(f"\n[Scanner] Target     : {target}")
+    print(f"\n[Scanner] Target     : {target} ({label})")
     print(f"[Scanner] Arguments  : {SCAN_ARGS}")
     print(f"[Scanner] Starting scan... (this may take 2-10 minutes)")
     print(f"[Scanner] Please wait...\n")
@@ -173,12 +185,27 @@ def scan_target(target):
 
     for port_number, port_info in sorted(tcp_ports.items()):
         parsed = parse_port(port_number, port_info)
+        parsed["host"] = target        # which IP this port was found on
+        parsed["hostname"] = label      # subdomain/name, if any
         findings.append(parsed)
         print(f"  {str(port_number):<8} {parsed['state']:<10} "
               f"{parsed['product']:<25} {parsed['version']:<20} "
               f"{parsed['cpe'][:30]}")
 
     return findings, scan_time
+
+
+def load_recon_hosts(filepath=RECON_FILE):
+    """
+    Load the host list written by recon.py.
+    Returns (target_label, [{"hostname", "ip"}, ...]) or (None, [])
+    if the file isn't there yet.
+    """
+    if not os.path.exists(filepath):
+        return None, []
+    with open(filepath, "r") as f:
+        data = json.load(f)
+    return data.get("target"), data.get("hosts", [])
 
 
 # ===============================================================
@@ -220,30 +247,78 @@ def main():
     print("  VAPT Tool -- Stage 1: Network Scanner")
     print("=" * 58)
 
-    # Get target from command line argument or use default
+    # ── Case 1: explicit single target on the command line ──────────
+    # Old behavior, unchanged: "python scanner.py 192.168.56.101"
     if len(sys.argv) > 1:
         target = sys.argv[1]
         print(f"\n[Scanner] Target from argument: {target}")
-    else:
-        target = DEFAULT_TARGET
-        print(f"\n[Scanner] Using default target : {target}")
-        print(f"[Scanner] Tip: python scanner.py <IP>  to scan a different target")
 
-    # Run the scan
+        findings, scan_time = scan_target(target)
+
+        if findings is None:
+            print("\n[Scanner] Scan failed. Exiting.")
+            return
+        if len(findings) == 0:
+            print("\n[Scanner] No open ports found. Saving an empty result.")
+            save_findings([], target, scan_time)
+            print_scan_summary(target, [], scan_time)
+            return
+
+        save_findings(findings, target, scan_time)
+        print_scan_summary(target, findings, scan_time)
+        return
+
+    # ── Case 2: no argument -- use recon.py's discovered hosts ───────
+    recon_target, hosts = load_recon_hosts()
+
+    if hosts:
+        print(f"\n[Scanner] Using hosts discovered by recon.py ({RECON_FILE})")
+        print(f"[Scanner] Hosts to scan: {len(hosts)}")
+
+        all_findings = []
+        last_scan_time = None
+
+        for h in hosts:
+            findings, scan_time = scan_target(h["ip"], hostname=h["hostname"])
+            if findings is None:
+                print(f"[Scanner] Skipping {h['hostname']} ({h['ip']}) -- unreachable")
+                continue
+            all_findings.extend(findings)
+            if scan_time:
+                last_scan_time = scan_time
+
+        if not all_findings:
+            print("\n[Scanner] No open ports found on any host. Saving an empty result.")
+            save_findings([], recon_target or "multiple-hosts", last_scan_time)
+            print_scan_summary(recon_target or "multiple-hosts", [], last_scan_time)
+            return
+
+        save_findings(all_findings, recon_target or "multiple-hosts", last_scan_time)
+        print_scan_summary(recon_target, all_findings, last_scan_time)
+        return
+
+    # ── Case 3: nothing given, no recon file -- fall back to default ─
+    target = DEFAULT_TARGET
+    print(f"\n[Scanner] Using default target : {target}")
+    print(f"[Scanner] Tip: run 'python recon.py <domain>' first to scan a domain's subdomains,")
+    print(f"[Scanner]      or 'python scanner.py <IP>' to scan one host directly")
+
     findings, scan_time = scan_target(target)
 
     if findings is None:
         print("\n[Scanner] Scan failed. Exiting.")
         return
-
     if len(findings) == 0:
-        print("\n[Scanner] No open ports found. Nothing to save.")
+        print("\n[Scanner] No open ports found. Saving an empty result.")
+        save_findings([], target, scan_time)
+        print_scan_summary(target, [], scan_time)
         return
 
-    # Save results
     save_findings(findings, target, scan_time)
+    print_scan_summary(target, findings, scan_time)
 
-    # Final summary
+
+def print_scan_summary(target, findings, scan_time):
     print("\n" + "=" * 58)
     print("  SCAN SUMMARY")
     print("=" * 58)
