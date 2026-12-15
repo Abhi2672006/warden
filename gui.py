@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+from urllib.parse import urlsplit
 import webbrowser
 from tkinter import ttk, messagebox, filedialog
 
@@ -59,6 +60,38 @@ RED       = "#ef4444"
 GREY      = "#6b7280"
 TEXT      = "#e5e7eb"
 MONO      = ("Consolas", 10) if sys.platform == "win32" else ("DejaVu Sans Mono", 10)
+
+
+def normalize_target(value):
+    """Return a validated IP/domain, accepting an optional HTTP(S) URL."""
+    target = value.strip()
+    if not target:
+        raise ValueError("Target cannot be empty")
+
+    if "://" in target:
+        parsed = urlsplit(target)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            raise ValueError("Only HTTP(S) URLs with a hostname are supported")
+        if parsed.username or parsed.password:
+            raise ValueError("Credentials are not allowed in a target URL")
+        try:
+            parsed.port  # Validate the optional port syntax.
+        except ValueError as exc:
+            raise ValueError("Invalid port in target URL") from exc
+        target = parsed.hostname
+
+    try:
+        return str(ipaddress.ip_address(target))
+    except ValueError:
+        labels = target.rstrip(".").split(".")
+        if len(labels) < 2 or len(target) > 253 or any(
+            not label
+            or len(label) > 63
+            or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+            for label in labels
+        ):
+            raise ValueError("Target must be an IP address, FQDN, or HTTP(S) URL")
+        return ".".join(labels).lower()
 
 
 class StageRow(ttk.Frame):
@@ -313,12 +346,15 @@ class VAPTGui(tk.Tk):
 
         if target:
             try:
-                ipaddress.ip_address(target)
+                target = normalize_target(target)
+                self.target_var.set(target)
             except ValueError:
-                if not re.fullmatch(r"(?=.{1,253}$)([A-Za-z0-9](?:[A-ZaZ0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}", target):
-                    messagebox.showerror("Invalid target",
-                                         "Enter a valid IPv4/IPv6 address or a fully qualified domain name.")
-                    return
+                messagebox.showerror(
+                    "Invalid target",
+                    "Enter an IPv4/IPv6 address, a fully qualified domain name, "
+                    "or an HTTP(S) URL (for example, https://example.com).",
+                )
+                return
 
         if start_at in ("recon", "scan") and not target:
             messagebox.showerror("Target required", "Enter a target when starting at Recon or Scan.")
